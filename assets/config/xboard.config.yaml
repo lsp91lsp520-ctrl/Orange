@@ -1,0 +1,18 @@
+xboard:
+  provider: ruanyun
+
+  remote_config:
+    sources:
+      - name: main
+        url: https://yun111.xyz/config.json
+        priority: 100
+
+  app:
+    title: 软云
+    website: yun111.xyz
+
+  subscription:
+    prefer_encrypt: false
+
+  security:
+    obfuscation_prefix: null
