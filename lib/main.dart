@@ -26,13 +26,19 @@ import 'package:flutter_xboard_sdk/flutter_xboard_sdk.dart'; // 导入域名服�
 
 // 定义一个全局变量来持有 RemoteTaskManager 实例，方便在整个应用生命周期中访问和管理
 RemoteTaskManager? remoteTaskManager;
+String? startupErrorMessage;
 
 Future<void> main() async {
   globalState.isService = false;
   WidgetsFlutterBinding.ensureInitialized(); // 确保 Flutter 绑定已初始化
 
-  // 首先初始化XBoard配置模块和域名服务（必须在RemoteTaskManager之前）
-  await _initializeXBoardServices();
+  try {
+    // 首先初始化XBoard配置模块和域名服务（必须在RemoteTaskManager之前）
+    await _initializeXBoardServices();
+  } catch (e, stack) {
+    startupErrorMessage = 'XBoard 初始化失败: $e\n$stack';
+    print('[Main] 启动配置初始化失败（继续启动以显示错误信息）: $e');
+  }
 
   // 初始化 RemoteTaskManager - 非阻塞模式，失败不影响应用启动
   try {
@@ -49,19 +55,38 @@ Future<void> main() async {
     remoteTaskManager = null;
   }
 
-  final version = await system.version;
-  await clashCore.preload();
-  await globalState.initApp(version);
-  await android?.init();
-  await window?.init(version); // 假设 window?.init(version) 是正确的调用
+  try {
+    final version = await system.version;
+    await clashCore.preload();
+    await globalState.initApp(version);
+    await android?.init();
+    await window?.init(version); // 假设 window?.init(version) 是正确的调用
+  } catch (e, stack) {
+    startupErrorMessage = (startupErrorMessage == null ? '' : '$startupErrorMessage\n\n') +
+        '核心初始化失败: $e\n$stack';
+    print('[Main] 核心初始化异常: $e');
+  }
+
   HttpOverrides.global = FlClashHttpOverrides();
 
   // 注册 WidgetsBindingObserver 来监听应用生命周期事件
   WidgetsBinding.instance.addObserver(AppLifecycleObserver());
 
-  runApp(ProviderScope(
-    child: const Application(),
-  ));
+  runApp(
+    ProviderScope(
+      child: startupErrorMessage != null
+          ? MaterialApp(
+              home: Scaffold(
+                appBar: AppBar(title: const Text('启动诊断信息')),
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: SelectableText(startupErrorMessage!),
+                ),
+              ),
+            )
+          : const Application(),
+    ),
+  );
 }
 
 /// 加载安全配置（证书路径、UA、解密密钥等）
@@ -71,16 +96,15 @@ Future<void> _loadSecurityConfig() async {
     final certConfig = await ConfigFileLoaderHelper.getCertificateConfig();
     final certPath = certConfig['path'] as String?;
     final certEnabled = certConfig['enabled'] as bool? ?? true;
-    
+
     if (certEnabled && certPath != null && certPath.isNotEmpty) {
       // 直接使用配置中的证书路径（已经是相对于项目根目录的完整路径）
       DomainRacingService.setCertificatePath(certPath);
       print('[Main] 证书路径配置: $certPath');
     }
-    
+
     // 其他安全配置可以在这里加载
     // 如 UA、解密密钥等
-    
   } catch (e) {
     print('[Main] 加载安全配置失败（使用默认值）: $e');
   }
@@ -90,30 +114,28 @@ Future<void> _loadSecurityConfig() async {
 Future<void> _initializeXBoardServices() async {
   try {
     print('[Main] 开始初始化XBoard配置模块...');
-    
+
     // 1. 从配置文件加载配置（开源友好：用户只需修改 xboard.config.yaml）
     final configSettings = await ConfigFileLoader.loadFromFile();
     print('[Main] 配置文件加载成功，Provider: ${configSettings.currentProvider}');
-    
+
     // 2. 加载安全配置（UA、证书、解密密钥等）
     await _loadSecurityConfig();
     print('[Main] 安全配置加载成功');
-    
+
     // 3. 初始化V2配置模块
     await XBoardConfig.initialize(settings: configSettings);
     print('[Main] XBoard配置模块初始化成功');
-    
+
     // SDK 初始化已移至 xboardSdkProvider，由 Riverpod 统一管理
     // 在 Application.initState 中会预热 SDK
     print('[Main] SDK 将在应用启动后由 xboardSdkProvider 初始化');
-    
   } catch (e) {
     print('[Main] XBoard服务初始化失败: $e');
     // 没有域名就失败，不需要降级
     rethrow;
   }
 }
-
 
 // 创建一个 AppLifecycleObserver 类来处理应用生命周期事件
 class AppLifecycleObserver extends WidgetsBindingObserver {
